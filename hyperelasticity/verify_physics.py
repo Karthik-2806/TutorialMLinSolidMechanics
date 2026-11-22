@@ -698,3 +698,166 @@ def plot_polyconvex_parity(
   ax.legend(loc="upper left", fontsize=9)
 
   plt.show()
+
+def rotation_matrix_z(theta: float) -> np.ndarray:
+  """Returns a 3x3 rotation matrix Q in SO(3) around the Z-axis."""
+  c, s = np.cos(theta), np.sin(theta)
+  return np.array(
+      [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]], dtype=np.float32
+  )
+
+
+def compute_path_work(F: np.ndarray, P: np.ndarray) -> np.ndarray:
+  """Computes W = \int P :
+
+  dF along the discrete deformation trajectory.
+
+  Parameters
+  ----------
+  F : np.ndarray of shape (N, 3, 3)
+      Deformation gradient history.
+  P : np.ndarray of shape (N, 3, 3)
+      PK1 stress history.
+
+  Returns
+  -------
+  W : np.ndarray of shape (N,)
+      Accumulated strain energy density at each step.
+  """
+  n_samples = F.shape[0]
+
+  # 1. Step difference: dF_k = F_{k+1} - F_k
+  dF = np.diff(F, axis=0)  # shape (N-1, 3, 3)
+
+  # 2. Midpoint stress: P_mid = 0.5 * (P_k + P_{k+1})
+  P_mid = 0.5 * (P[:-1] + P[1:])  # shape (N-1, 3, 3)
+
+  # 3. Double contraction: dW_k = sum_ij (P_mid)_ij * (dF)_ij
+  dW = np.sum(P_mid * dF, axis=(1, 2))  # shape (N-1,)
+
+  # 4. Cumulative integral starting at W = 0
+  W = np.zeros(n_samples, dtype=np.float32)
+  W[1:] = np.cumsum(dW)
+
+  return W
+
+
+def plot_objectivity_energy_all_cases(
+    model_fn,
+    calib_data: dict,
+    test_data: dict,
+    theta: float = np.pi / 4.0,
+    title_prefix: str = "Objectivity Strain Energy Parity",
+):
+  """Evaluates and plots W(Q F) vs W(F) across all calibration and test cases."""
+  Q = rotation_matrix_z(theta)
+  batched_model = jax.vmap(model_fn)
+
+  # Combine all 5 load cases
+  all_cases = {**calib_data, **test_data}
+  colors = plt.cm.tab10(np.linspace(0, 1, len(all_cases)))
+
+  fig, ax = plt.subplots(figsize=(7.5, 6.0), layout="constrained")
+  all_w_unrot, all_w_rot = [], []
+
+  print("=" * 80)
+  print(
+      f"OBJECTIVITY WORK EVALUATION (Rotation Angle theta ="
+      f" {np.degrees(theta):.1f} deg)"
+  )
+  print("=" * 80)
+
+  for idx, (case_name, data) in enumerate(all_cases.items()):
+    # ---------------------------------------------------------------
+    # Your 4 variables
+    # ---------------------------------------------------------------
+    F = np.array(data["F"], dtype=np.float32)  # (N, 3, 3)
+
+    # 1. Unrotated prediction: P(F)
+    P_unrot = np.array(batched_model(jnp.array(F)))  # (N, 3, 3)
+
+    # 2. Rotated input: F* = Q @ F
+    F_rot = np.einsum("ij,njk->nik", Q, F)  # (N, 3, 3)
+
+    # 3. Model prediction on rotated input: P(Q @ F)
+    P_rot_pred = np.array(batched_model(jnp.array(F_rot)))  # (N, 3, 3)
+
+    # ---------------------------------------------------------------
+    # Calculate W(F) and W(Q F) via \int P : dF
+    # ---------------------------------------------------------------
+    W_unrot = compute_path_work(F, P_unrot)
+    W_rot = compute_path_work(F_rot, P_rot_pred)
+
+    all_w_unrot.extend(W_unrot)
+    all_w_rot.extend(W_rot)
+
+    # Diagnostics
+    max_diff = float(np.max(np.abs(W_rot - W_unrot)))
+    print(
+        f"Case: '{case_name:12s}' | W_unrot_final = {W_unrot[-1]:.4e} |"
+        f" W_rot_final = {W_rot[-1]:.4e} | Max |Delta W| = {max_diff:.4e}"
+    )
+
+    # Plot formatting: Solid lines for calibration, dashed for test
+    is_test = "test" in case_name.lower()
+    ls = "--" if is_test else "-"
+
+    ax.plot(
+        W_unrot,
+        W_rot,
+        color=colors[idx],
+        linestyle=ls,
+        linewidth=2.2,
+        label=f"{case_name} (Max $\\Delta W$ = {max_diff:.1e})",
+    )
+    # Scatter points along trajectory
+    ax.scatter(
+        W_unrot[:: max(1, len(W_unrot) // 10)],
+        W_rot[:: max(1, len(W_rot) // 10)],
+        color=colors[idx],
+        s=20,
+        alpha=0.75,
+    )
+
+  # -------------------------------------------------------------------
+  # Parity line y = x (Where an objective model must lie)
+  # -------------------------------------------------------------------
+  min_val = min(min(all_w_unrot), min(all_w_rot))
+  max_val = max(max(all_w_unrot), max(all_w_rot))
+  margin = 0.05 * (max_val - min_val) if max_val != min_val else 1.0
+  lims = [min_val - margin, max_val + margin]
+
+  ax.plot(
+      lims,
+      lims,
+      color="black",
+      linestyle=":",
+      linewidth=1.6,
+      label="Objective Target ($y = x$)",
+      zorder=1,
+  )
+
+  ax.set_xlim(lims)
+  ax.set_ylim(lims)
+  ax.set_title(
+      f"{title_prefix}\n" rf"$\theta = {np.degrees(theta):.0f}^\circ$ around"
+      " Z-axis",
+      fontsize=12,
+      fontweight="bold",
+  )
+  ax.set_xlabel(
+      r"Unrotated Work $\mathcal{W}(\mathbf{F}) = \int"
+      r" \mathbf{P}_{\mathrm{pred}}(\mathbf{F}) : \mathrm{d}\mathbf{F}$"
+      r" [$\mathrm{MJ/m^3}$]",
+      fontsize=11,
+  )
+  ax.set_ylabel(
+      r"Rotated Work $\mathcal{W}(\mathbf{Q}\mathbf{F}) = \int"
+      r" \mathbf{P}_{\mathrm{pred}}(\mathbf{Q}\mathbf{F}) :"
+      r" \mathrm{d}(\mathbf{Q}\mathbf{F})$ [$\mathrm{MJ/m^3}$]",
+      fontsize=11,
+  )
+  ax.grid(True, linestyle="--", alpha=0.45)
+  ax.legend(loc="upper left", fontsize=8.8)
+
+  plt.show()

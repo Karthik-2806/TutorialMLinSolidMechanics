@@ -8,19 +8,22 @@ import jax.numpy as jnp
 import jax.random as jrandom
 import klax
 from matplotlib import pyplot as plt
+import numpy as np
 
 from data import load_hyperelastic_data
 import losses as tl
 import models as tm
 from plot_recipes import plot_stress_parity, plot_componentwise_stress
-from verify_physics import (run_thermodynamic_assessment, 
-                            check_stress_free_reference, 
-                            plot_angular_momentum_parity,
-                            plot_reference_state_normalization,
-                            plot_predicted_strain_energy_non_negativity,
-                            plot_growth_condition,
-                            plot_polyconvex_parity,
-                            )
+from verify_physics import (
+    run_thermodynamic_assessment, 
+    check_stress_free_reference, 
+    plot_angular_momentum_parity,
+    plot_reference_state_normalization,
+    plot_predicted_strain_energy_non_negativity,
+    plot_growth_condition,
+    plot_polyconvex_parity,
+    plot_objectivity_energy_all_cases,
+)
 
 now = datetime.datetime.now
 
@@ -32,6 +35,7 @@ def combine_dataset_dict(dataset_dict: dict):
         F_list.append(data["F"])
         P_list.append(data["P"])
         W_list.append(data["W"])
+        
 
     F_all = jnp.concatenate(F_list, axis=0)
     P_all = jnp.concatenate(P_list, axis=0)
@@ -133,38 +137,37 @@ def main():
     # Visual Stress Comparison (Component-wise & Parity)
     # -----------------------------------------------------------------------
     # Calibration evaluation
-    #plot_stress_parity(calib_data, calib_preds, title_prefix="Task 2.2 Calibration")
-    #plot_componentwise_stress(calib_data, calib_preds, title_prefix="Task 2.2 Calibration")
+    plot_stress_parity(calib_data, calib_preds, title_prefix="Task 2.2 Calibration")
+    plot_componentwise_stress(calib_data, calib_preds, title_prefix="Task 2.2 Calibration")  
 
     # Test evaluation
-    #plot_stress_parity(test_data, test_preds, title_prefix="Task 2.2 Test (Extrapolation)")
-    #plot_componentwise_stress(test_data, test_preds, title_prefix="Task 2.2 Test (Extrapolation)")
+    plot_stress_parity(test_data, test_preds, title_prefix="Task 2.2 Test (Extrapolation)")
+    plot_componentwise_stress(test_data, test_preds, title_prefix="Task 2.2 Test (Extrapolation)")
 
     # Run thermodynamic check on finalized model
-    #run_thermodynamic_assessment(model_)
-    #plot_predicted_strain_energy_non_negativity(model_)
+    run_thermodynamic_assessment(model_)
+    plot_predicted_strain_energy_non_negativity(model_)
 
     # Evaluate stress-free reference condition on the calibrated model
-    #check_stress_free_reference(model_)
-    #plot_reference_state_normalization(model_)
+    check_stress_free_reference(model_)
+    plot_reference_state_normalization(model_)
 
     # Evaluate angular momentum parity on the calibrated model
-    #plot_angular_momentum_parity(calib_data, calib_preds , title_prefix="Task 2.2 Angular Momentum Parity Check")
-    #plot_angular_momentum_parity(test_data, test_preds , title_prefix="Task 2.2 Angular Momentum Parity Check") 
+    plot_angular_momentum_parity(calib_data, calib_preds , title_prefix="Task 2.2 Angular Momentum Parity Check")
+    plot_angular_momentum_parity(test_data, test_preds , title_prefix="Task 2.2 Angular Momentum Parity Check") 
 
     # Evaluate growth condition on the calibrated model
-    #plot_growth_condition(model_)
+    plot_growth_condition(model_)
 
     # Parity plot on Calibration Cases (biaxial, pure_shear, uniaxial)
-    plot_polyconvex_parity(
-        calib_data, model_, title_prefix="Polyconvex Parity (Calibration)"
-    )
+    plot_polyconvex_parity(calib_data, model_, title_prefix="Polyconvex Parity (Calibration)")
 
     # Parity plot on Test / Extrapolation Cases (biax_test, mixed_test)
-    plot_polyconvex_parity(
-        test_data, model_, title_prefix="Polyconvex Parity (Test / Extrapolation)"
-    )
+    plot_polyconvex_parity(test_data, model_, title_prefix="Polyconvex Parity (Test / Extrapolation)")
 
+
+    # Inside main() after model_ = klax.finalize(model):
+    plot_objectivity_energy_all_cases(model_, calib_data, test_data, theta=np.pi / 4.0)
 
 if __name__ == "__main__":
     main()
