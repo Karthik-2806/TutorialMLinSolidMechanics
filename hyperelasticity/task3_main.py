@@ -2,6 +2,7 @@
 
 import datetime
 import os
+import time
 
 from data import load_hyperelastic_data
 import jax
@@ -90,7 +91,7 @@ def evaluate_model_on_dataset(model_, dataset_dict: dict, dataset_name: str):
 
 def main():
     # 1. PRNG Keys
-    key = jrandom.PRNGKey(42)
+    key = jrandom.PRNGKey(time.time_ns())
     keys = jrandom.split(key, 2)
 
     # 2. Directory Setup
