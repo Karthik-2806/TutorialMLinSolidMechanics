@@ -95,7 +95,7 @@ def main():
     keys = jrandom.split(key, 2)
 
     # 2. Directory Setup
-    base_dir = r"C:\TutorialML\TutorialMLinSolidMechanics\hyperelasticity"
+    base_dir = os.path.dirname(os.path.abspath(__file__))
     calib_folder = os.path.join(base_dir, "calibration")
     test_folder = os.path.join(base_dir, "test")
 
