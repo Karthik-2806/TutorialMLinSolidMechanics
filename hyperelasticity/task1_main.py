@@ -115,7 +115,7 @@ def evaluate_task1_2(dataset_dict: dict, inv_ref_dict: dict, dataset_label: str)
 # Main Routine
 # ---------------------------------------------------------------------------
 def main():
-    base_dir = r"C:\TutorialML\TutorialMLinSolidMechanics\hyperelasticity"
+    base_dir = os.path.dirname(os.path.abspath(__file__))
     calib_folder = os.path.join(base_dir, "calibration")
     test_folder = os.path.join(base_dir, "test")
     invariants_folder = os.path.join(base_dir, "invariants")
