@@ -557,8 +557,8 @@ def plot_task4_generalization_curves(
     title: str = "Task 4: Generalization vs. Calibration Load Paths (5 Repeats)",
 ):
     """
-    Plots Test MSE and Relative L2/Frobenius Error vs. Number of Calibration Load Paths
-    for NaiveFFNN and PANN, showing median/mean trends and min-max / +/-1 std bands.
+    Plots Test MSE and Relative Frobenius Error vs. Number of Calibration Load Paths
+    for NaiveFFNN and PANN, showing mean trends and min-max bands.
     """
     n_arr = np.array(n_calib_list, dtype=float)
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 5.2), layout="constrained")
@@ -569,6 +569,9 @@ def plot_task4_generalization_curves(
     }
 
     for model_key, (label, color, marker, ls) in styles.items():
+        if model_key not in results:
+            continue
+
         mse_mat = np.array(results[model_key]["test_mse"])        # (n_sizes, n_repeats)
         rel_mat = np.array(results[model_key]["test_rel_err"])    # (n_sizes, n_repeats)
 
@@ -619,6 +622,9 @@ def plot_task4_architecture_ablation(
     }
 
     for model_key, (label, color, marker, ls) in styles.items():
+        if model_key not in arch_results or len(arch_results[model_key]) == 0:
+            continue
+
         entries = sorted(arch_results[model_key], key=lambda d: d["n_params"])
         params = [d["n_params"] for d in entries]
         rel_err = [d["test_rel_err"] * 100.0 for d in entries]
@@ -642,5 +648,3 @@ def plot_task4_architecture_ablation(
     ax.grid(True, which="both", linestyle="--", alpha=0.4)
     ax.legend(loc="best", fontsize=10)
     plt.show()
-
-
