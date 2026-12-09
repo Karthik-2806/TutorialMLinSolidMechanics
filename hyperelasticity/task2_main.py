@@ -2,6 +2,7 @@
 
 import datetime
 import os
+import time
 
 import jax
 import jax.numpy as jnp
@@ -74,7 +75,7 @@ def evaluate_model_on_dataset(model_, dataset_dict: dict, dataset_name: str):
 
 def main():
     # 1. Create random keys for reproducible weight initialization and batch splits
-    key = jrandom.PRNGKey(42)
+    key = jrandom.PRNGKey(time.time_ns())
     keys = jrandom.split(key, 2)
 
     # 2. Base directory setup
@@ -137,12 +138,12 @@ def main():
     # Visual Stress Comparison (Component-wise & Parity)
     # -----------------------------------------------------------------------
     # Calibration evaluation
-    plot_stress_parity(calib_data, calib_preds, title_prefix="Task 2.2 Calibration")
-    plot_componentwise_stress(calib_data, calib_preds, title_prefix="Task 2.2 Calibration")  
+    plot_stress_parity(calib_data, calib_preds, title_prefix="Calibration")
+    plot_componentwise_stress(calib_data, calib_preds, title_prefix="Calibration")  
 
     # Test evaluation
-    plot_stress_parity(test_data, test_preds, title_prefix="Task 2.2 Test (Extrapolation)")
-    plot_componentwise_stress(test_data, test_preds, title_prefix="Task 2.2 Test (Extrapolation)")
+    plot_stress_parity(test_data, test_preds, title_prefix="Test (Extrapolation)")
+    plot_componentwise_stress(test_data, test_preds, title_prefix="Test (Extrapolation)")
 
     # Run thermodynamic check on finalized model
     run_thermodynamic_assessment(model_)
@@ -153,8 +154,8 @@ def main():
     plot_reference_state_normalization(model_)
 
     # Evaluate angular momentum parity on the calibrated model
-    plot_angular_momentum_parity(calib_data, calib_preds , title_prefix="Task 2.2 Angular Momentum Parity Check")
-    plot_angular_momentum_parity(test_data, test_preds , title_prefix="Task 2.2 Angular Momentum Parity Check") 
+    plot_angular_momentum_parity(calib_data, calib_preds , title_prefix="Angular Momentum Parity Check")
+    plot_angular_momentum_parity(test_data, test_preds , title_prefix="Angular Momentum Parity Check") 
 
     # Evaluate growth condition on the calibrated model
     plot_growth_condition(model_)

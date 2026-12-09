@@ -5,6 +5,7 @@ from jax import grad, vmap
 from data import load_hyperelastic_data, load_invariant_data
 from plot_recipes import (
     plot_task1_1_raw_data,
+    plot_ml_domain_extrapolation,
     plot_invariants_comparison,
     plot_W_comparison,
     plot_P_comparison,
@@ -147,14 +148,20 @@ def main():
     # -----------------------------------------------------------------------
     # TASK 1.1: Plot raw F, P, W vs. Load Steps
     # -----------------------------------------------------------------------
-    plot_task1_1_raw_data(calib_data, title_prefix="Calibration Dataset")
-    plot_task1_1_raw_data(test_data, title_prefix="Test Dataset")
+    #plot_task1_1_raw_data(calib_data, title_prefix="Calibration Dataset")
+    #plot_task1_1_raw_data(test_data, title_prefix="Test Dataset")
 
     # -----------------------------------------------------------------------
     # TASK 1.2: Compute and Verify Invariants, W, and P in JAX
     # -----------------------------------------------------------------------
     calib_preds = evaluate_task1_2(calib_data, inv_ref_dict, "Calibration Dataset")
     test_preds = evaluate_task1_2(test_data, inv_ref_dict, "Test Dataset")
+
+    # -----------------------------------------------------------------------
+    # Domain Coverage & Extrapolation Check
+    # -----------------------------------------------------------------------
+    #plot_ml_domain_extrapolation(calib_preds, test_preds)
+
 
     # Combine all 5 cases (3 Calibration + 2 Test) for Task 1.2 combined plots
     all_cases_true = {**calib_data, **test_data}
@@ -182,7 +189,7 @@ def main():
         "biaxial": calib_data["biaxial"],
         "biax_test": test_data["biax_test"]
     }
-    plot_grouped_raw_data(group_1, title="Plot 1: Biaxial Calibration vs. Biaxial Test")
+    #plot_grouped_raw_data(group_1, title="Plot 1: Biaxial Calibration vs. Biaxial Test")
 
     # Group 2: All pure modes + Mixed_test
     group_2 = {
@@ -191,7 +198,7 @@ def main():
         "pure_shear": calib_data["pure_shear"],
         "mixed_test": test_data["mixed_test"]
     }
-    plot_grouped_raw_data(group_2, title="Plot 2: Calibration Modes vs. Mixed Test")
+    #plot_grouped_raw_data(group_2, title="Plot 2: Calibration Modes vs. Mixed Test")
 
 
 if __name__ == "__main__":
