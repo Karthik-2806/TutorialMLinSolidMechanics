@@ -2,12 +2,12 @@
 
 import jax
 import jax.numpy as jnp
-import numpy as np
-import matplotlib.pyplot as plt
+from jaxtyping import PRNGKeyArray
 import klax
+import matplotlib.pyplot as plt
+import numpy as np
 
 import models as tm
-
 
 # ---------------------------------------------------------------------------
 # Test 1: Closed Cycle Energy Generation / Dissipation (Path Integral)
@@ -861,3 +861,242 @@ def plot_objectivity_energy_all_cases(
   ax.legend(loc="upper left", fontsize=8.8)
 
   plt.show()
+
+# ---------------------------------------------------------------------------
+# Task 5.3: Multi-Observer Objectivity Evaluation on SO(3)
+# ---------------------------------------------------------------------------
+def sample_uniform_so3(key: PRNGKeyArray, n_observers: int = 20) -> jnp.ndarray:
+    """
+    Samples `n_observers` rotation matrices Q in SO(3) uniformly distributed
+    with respect to the Haar measure via normalized 4D Gaussian quaternions.
+    """
+    q = jax.random.normal(key, (n_observers, 4))
+    q = q / jnp.linalg.norm(q, axis=-1, keepdims=True)
+    w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+
+    r00 = 1.0 - 2.0 * (y**2 + z**2)
+    r01 = 2.0 * (x * y - z * w)
+    r02 = 2.0 * (x * z + y * w)
+
+    r10 = 2.0 * (x * y + z * w)
+    r11 = 1.0 - 2.0 * (x**2 + z**2)
+    r12 = 2.0 * (y * z - x * w)
+
+    r20 = 2.0 * (x * z - y * w)
+    r21 = 2.0 * (y * z + x * w)
+    r22 = 1.0 - 2.0 * (x**2 + y**2)
+
+    return jnp.stack(
+        [r00, r01, r02, r10, r11, r12, r20, r21, r22], axis=-1
+    ).reshape(n_observers, 3, 3)
+
+
+def evaluate_multi_observer_invariance(
+    model_,
+    dataset_dict: dict,
+    Q_observers: jnp.ndarray,
+    model_label: str = "Model",
+) -> dict:
+    """
+    Evaluates objectivity conditions across M random observers Q_m in SO(3):
+      - Energy objectivity [Eq. (13)]: W(Q_m F) == W(F)
+      - Stress invariance  [Eq. (14)]: P(Q_m F) == Q_m P(F)  (<=> Q_m^T P(Q_m F) == P(F))
+    """
+    n_obs = Q_observers.shape[0]
+    batched_energy = jax.vmap(model_.energy)
+    batched_stress = jax.vmap(model_)
+
+    print("=" * 85)
+    print(f"MULTI-OBSERVER OBJECTIVITY EVALUATION [{model_label}] ({n_obs} SO(3) Observers)")
+    print("=" * 85)
+
+    results = {}
+    for case_name, data in dataset_dict.items():
+        F = data["F"]  # (N, 3, 3)
+        n_samples = F.shape[0]
+
+        # Unrotated baseline predictions (reference observer Q = I)
+        W_ref = batched_energy(F)  # (N,)
+        P_ref = batched_stress(F)  # (N, 3, 3)
+
+        # Rotated deformation gradients for all observers: F_rot[m, n] = Q[m] @ F[n]
+        F_rot = jnp.einsum("mij,njk->mnik", Q_observers, F)  # (M, N, 3, 3)
+        F_rot_flat = F_rot.reshape(n_obs * n_samples, 3, 3)
+
+        W_obs = batched_energy(F_rot_flat).reshape(n_obs, n_samples)
+        P_obs_raw = batched_stress(F_rot_flat).reshape(n_obs, n_samples, 3, 3)
+
+        # Pull back observer stress to reference frame: P_pullback[m, n] = Q[m]^T @ P(Q[m] F[n])
+        P_obs_pullback = jnp.einsum("mji,mnjk->mnik", Q_observers, P_obs_raw)
+
+        # Objectivity residuals [Eq. (13) & Eq. (14)]
+        energy_err = jnp.abs(W_obs - W_ref[None, :])  # (M, N)
+        stress_err = jnp.linalg.norm(
+            P_obs_pullback - P_ref[None, :, :, :], axis=(-2, -1)
+        )  # (M, N)
+
+        max_w_err = float(jnp.max(energy_err))
+        mean_w_err = float(jnp.mean(energy_err))
+        max_p_err = float(jnp.max(stress_err))
+        mean_p_err = float(jnp.mean(stress_err))
+
+        print(f"Case '{case_name:<12s}' (N={n_samples:3d} steps x M={n_obs} observers):")
+        print(f"  Energy Error |W(QF) - W(F)|        : Max = {max_w_err:.4e} | Mean = {mean_w_err:.4e}")
+        print(f"  Stress Error ||P(QF) - Q P(F)||_F  : Max = {max_p_err:.4e} | Mean = {mean_p_err:.4e}")
+        print("-" * 85)
+
+        results[case_name] = {
+            "W_ref": np.array(W_ref),
+            "P_ref": np.array(P_ref),
+            "W_obs": np.array(W_obs),
+            "P_obs_pullback": np.array(P_obs_pullback),
+            "energy_err": np.array(energy_err),
+            "stress_err": np.array(stress_err),
+        }
+
+    print()
+    return results
+
+
+def plot_multi_observer_trajectories(
+    obs_results: dict,
+    dataset_dict: dict,
+    title_prefix: str = "Multi-Observer Trajectory Spread",
+):
+    """
+    Visualizes W*(Q_m F) and pulled-back stress (Q_m^T P*(Q_m F))_ij across all M
+    random observers along each deformation path to reveal observer variance.
+    """
+    for case_name, res in obs_results.items():
+        W_true = np.array(dataset_dict[case_name]["W"])
+        P_true = np.array(dataset_dict[case_name]["P"])
+        W_ref = res["W_ref"]
+        P_ref = res["P_ref"]
+        W_obs = res["W_obs"]                    # (M, N)
+        P_obs_pb = res["P_obs_pullback"]        # (M, N, 3, 3)
+
+        steps = np.arange(len(W_ref))
+        n_obs = W_obs.shape[0]
+
+        # Select dominant stress component for this loading mode
+        if "shear" in case_name.lower():
+            i_c, j_c, comp_lbl = 0, 1, "12"
+        else:
+            i_c, j_c, comp_lbl = 0, 0, "11"
+
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 4.8), layout="constrained")
+
+        # --- Left Panel: Strain Energy W*(Q_m F) across observers ---
+        for m in range(n_obs):
+            ax1.plot(
+                steps,
+                W_obs[m],
+                color="#d95f02",
+                alpha=0.28,
+                linewidth=1.1,
+                label=f"{n_obs} Random Observers $\\mathbf{{Q}}_m \\in \\mathrm{{SO}}(3)$" if m == 0 else None,
+            )
+        ax1.fill_between(
+            steps,
+            np.min(W_obs, axis=0),
+            np.max(W_obs, axis=0),
+            color="#d95f02",
+            alpha=0.14,
+            label="Observer Min–Max Envelope",
+        )
+        ax1.plot(steps, W_ref, color="black", lw=2.2, label="Unrotated Reference ($\\mathbf{Q} = \\mathbf{I}$)")
+        ax1.plot(steps, W_true, color="#1b9e77", ls="--", lw=2.0, label="Ground Truth $W^*$")
+
+        ax1.set_title(
+            f"{case_name}: Energy Objectivity $W^*(\\mathbf{{Q}}_m \\mathbf{{F}})$\n"
+            f"Max $|\\Delta W^*| = {np.max(res['energy_err']):.2e}$",
+            fontsize=11,
+            fontweight="bold",
+        )
+        ax1.set_xlabel("Load Step", fontsize=10)
+        ax1.set_ylabel(r"Scaled Strain Energy $W^*$", fontsize=10)
+        ax1.grid(True, linestyle="--", alpha=0.4)
+        ax1.legend(loc="best", fontsize=8.5)
+
+        # --- Right Panel: Pulled-back Stress (Q_m^T P*(Q_m F))_ij across observers ---
+        P_comp_obs = P_obs_pb[:, :, i_c, j_c]  # (M, N)
+        for m in range(n_obs):
+            ax2.plot(
+                steps,
+                P_comp_obs[m],
+                color="#7570b3",
+                alpha=0.28,
+                linewidth=1.1,
+                label=f"{n_obs} Random Observers $\\mathbf{{Q}}_m \\in \\mathrm{{SO}}(3)$" if m == 0 else None,
+            )
+        ax2.fill_between(
+            steps,
+            np.min(P_comp_obs, axis=0),
+            np.max(P_comp_obs, axis=0),
+            color="#7570b3",
+            alpha=0.14,
+            label="Observer Min–Max Envelope",
+        )
+        ax2.plot(
+            steps,
+            P_ref[:, i_c, j_c],
+            color="black",
+            lw=2.2,
+            label=f"Unrotated Reference $P^*_{{{comp_lbl}}}(\\mathbf{{F}})$",
+        )
+        ax2.plot(
+            steps,
+            P_true[:, i_c, j_c],
+            color="#1b9e77",
+            ls="--",
+            lw=2.0,
+            label=f"Ground Truth $P^*_{{{comp_lbl}}}$",
+        )
+
+        ax2.set_title(
+            f"{case_name}: Pulled-Back Stress $(\\mathbf{{Q}}_m^T \\mathbf{{P}}^*(\\mathbf{{Q}}_m \\mathbf{{F}}))_{{{comp_lbl}}}$\n"
+            f"Max $\\|\\mathbf{{P}}^*(\\mathbf{{Q}}_m\\mathbf{{F}}) - \\mathbf{{Q}}_m\\mathbf{{P}}^*(\\mathbf{{F}})\\|_F = {np.max(res['stress_err']):.2e}$",
+            fontsize=11,
+            fontweight="bold",
+        )
+        ax2.set_xlabel("Load Step", fontsize=10)
+        ax2.set_ylabel(rf"Scaled Stress Component $P^*_{{{comp_lbl}}}$", fontsize=10)
+        ax2.grid(True, linestyle="--", alpha=0.4)
+        ax2.legend(loc="best", fontsize=8.5)
+
+        fig.suptitle(f"{title_prefix} — Case: {case_name}", fontsize=13, fontweight="bold")
+        plt.show()
+
+
+def plot_multi_observer_invariance_summary(
+    obs_results: dict,
+    title_prefix: str = "Task 5.3: Objectivity Violation Summary Across Observers",
+):
+    """
+    Summarizes energy and stress objectivity residuals across calibration and test
+    cases using boxplots over all (M observers x N load steps).
+    """
+    case_names = list(obs_results.keys())
+    energy_distributions = [obs_results[c]["energy_err"].ravel() for c in case_names]
+    stress_distributions = [obs_results[c]["stress_err"].ravel() for c in case_names]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.5, 4.6), layout="constrained")
+
+    bp1 = ax1.boxplot(energy_distributions, tick_labels=case_names, patch_artist=True, showfliers=False)
+    for patch in bp1["boxes"]:
+        patch.set_facecolor("#fdb863")
+        patch.set_alpha(0.8)
+    ax1.set_title(r"Energy Objectivity Error $|W^*(\mathbf{Q}\mathbf{F}) - W^*(\mathbf{F})|$", fontweight="bold")
+    ax1.set_ylabel("Absolute Energy Residual")
+    ax1.grid(True, linestyle="--", alpha=0.4)
+
+    bp2 = ax2.boxplot(stress_distributions, tick_labels=case_names, patch_artist=True, showfliers=False)
+    for patch in bp2["boxes"]:
+        patch.set_facecolor("#8073ac")
+        patch.set_alpha(0.8)
+    ax2.set_title(r"Stress Invariance Error $\|\mathbf{P}^*(\mathbf{Q}\mathbf{F}) - \mathbf{Q}\mathbf{P}^*(\mathbf{F})\|_F$", fontweight="bold")
+    ax2.set_ylabel("Frobenius Stress Residual")
+    ax2.grid(True, linestyle="--", alpha=0.4)
+
+    fig.suptitle(title_prefix, fontsize=13, fontweight="bold")
+    plt.show()

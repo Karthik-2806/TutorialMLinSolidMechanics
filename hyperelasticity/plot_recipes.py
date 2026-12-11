@@ -648,3 +648,57 @@ def plot_task4_architecture_ablation(
     ax.grid(True, which="both", linestyle="--", alpha=0.4)
     ax.legend(loc="best", fontsize=10)
     plt.show()
+
+def plot_task5_1_scaling_comparison(
+    raw_calib: dict,
+    scaled_calib: dict,
+    scale_a: float,
+    title: str = "Task 5.1: BCC Output Scaling Verification (Eq. 8)",
+):
+    """
+    Compares unscaled (P, W) vs. scaled (P* = a P, W* = a W) across calibration paths
+    to verify that components of P* are distributed around O(1).
+    """
+    fig, axes = plt.subplots(2, 2, figsize=(13.5, 8.2), layout="constrained")
+    colors = plt.cm.tab10(np.linspace(0, 1, max(len(raw_calib), 3)))
+
+    for idx, case_name in enumerate(raw_calib.keys()):
+        P_raw = np.array(raw_calib[case_name]["P"])
+        W_raw = np.array(raw_calib[case_name]["W"])
+        P_scl = np.array(scaled_calib[case_name]["P"])
+        W_scl = np.array(scaled_calib[case_name]["W"])
+        steps = np.arange(len(W_raw))
+        c = colors[idx]
+
+        # Plot dominant normal stress P_11 and shear P_12 (raw vs scaled)
+        axes[0, 0].plot(steps, P_raw[:, 0, 0], color=c, lw=1.8, label=f"{case_name} ($P_{{11}}$)")
+        axes[0, 0].plot(steps, P_raw[:, 0, 1], color=c, lw=1.3, ls="--", alpha=0.75)
+
+        axes[0, 1].plot(steps, P_scl[:, 0, 0], color=c, lw=1.8, label=f"{case_name} ($P^*_{{11}}$)")
+        axes[0, 1].plot(steps, P_scl[:, 0, 1], color=c, lw=1.3, ls="--", alpha=0.75)
+
+        axes[1, 0].plot(steps, W_raw, color=c, lw=2.0, label=case_name)
+        axes[1, 1].plot(steps, W_scl, color=c, lw=2.0, label=case_name)
+
+    axes[0, 0].set_title("Unscaled Stress $P_{11}$ (solid) & $P_{12}$ (dashed)", fontweight="bold")
+    axes[0, 0].set_ylabel(r"Original Stress $P_{ij}$")
+
+    axes[0, 1].set_title(rf"Scaled Stress $P^* = a P$ ($a = {scale_a:.3e}$)", fontweight="bold")
+    axes[0, 1].set_ylabel(r"Scaled Stress $P^*_{ij} \sim \mathcal{O}(1)$")
+    axes[0, 1].axhline(1.0, color="gray", ls=":", lw=1.0)
+    axes[0, 1].axhline(-1.0, color="gray", ls=":", lw=1.0)
+
+    axes[1, 0].set_title("Unscaled Strain Energy $W$", fontweight="bold")
+    axes[1, 0].set_xlabel("Load Step")
+    axes[1, 0].set_ylabel(r"Original Energy $W$")
+
+    axes[1, 1].set_title(rf"Scaled Strain Energy $W^* = a W$", fontweight="bold")
+    axes[1, 1].set_xlabel("Load Step")
+    axes[1, 1].set_ylabel(r"Scaled Energy $W^*$")
+
+    for ax in axes.ravel():
+        ax.grid(True, linestyle="--", alpha=0.4)
+        ax.legend(loc="best", fontsize=8.5)
+
+    fig.suptitle(title, fontsize=14, fontweight="bold")
+    plt.show()

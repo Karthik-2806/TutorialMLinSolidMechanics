@@ -1,3 +1,5 @@
+"""Model implementations for Hyperelasticity (Tasks 2, 3, 4 & 5)."""
+
 from typing import Callable
 
 import equinox as eqx
@@ -80,46 +82,34 @@ class NonNegativeLinear(eqx.Module):
 
 class PANN(eqx.Module):
     """
-    Task 3.1 & Task 4: Physics-Augmented Neural Network W^I.
-    Uses an ICNN with strictly non-negative weights (including the first layer)
-    mapping invariants I = (I1, J, -J, I4, I5) to scalar strain energy W,
-    and differentiates w.r.t. F to yield PK1 stress P = dW/dF.
-    Default (width=16, n_hidden=2) matches Task 3 exactly.
+    Task 3.1 & Task 4: Physics-Augmented Neural Network W^I for transverse isotropy.
+    Sequential ICNN (without skip connections) mapping invariants
+    I = (I1, J, -J, I4, I5) in R^5 to scalar strain energy W^I,
+    and differentiating w.r.t. F to yield PK1 stress P = dW^I / dF.
+    Default (width=16, n_hidden=2) matches Task 3.
     """
 
-    first_layer: NonNegativeLinear
-    hidden_layers: tuple[NonNegativeLinear, ...]
-    passthrough_layers: tuple[NonNegativeLinear, ...]
-    out_layer_z: NonNegativeLinear
-    out_layer_x: NonNegativeLinear
+    layers: tuple[NonNegativeLinear, ...]
+    activations: tuple[Callable, ...]
 
     def __init__(self, *, width: int = 16, n_hidden: int = 2, key: PRNGKeyArray):
         if n_hidden < 1:
             raise ValueError("n_hidden must be >= 1")
 
-        n_extra = n_hidden - 1
-        keys = jax.random.split(key, 3 + 2 * n_extra)
-
-        # First hidden layer: strictly non-negative to preserve polyconvexity
-        self.first_layer = NonNegativeLinear(5, width, use_bias=True, key=keys[0])
-
-        # Hidden-to-hidden (z -> z) and input passthrough (I -> z) layers (all W >= 0)
-        hidden_list = []
-        pass_list = []
-        for idx in range(n_extra):
-            hidden_list.append(
-                NonNegativeLinear(width, width, use_bias=True, key=keys[1 + 2 * idx])
+        keys = jax.random.split(key, n_hidden + 1)
+        layer_list = [
+            NonNegativeLinear(5, width, use_bias=True, key=keys[0])
+        ]
+        for idx in range(1, n_hidden):
+            layer_list.append(
+                NonNegativeLinear(width, width, use_bias=True, key=keys[idx])
             )
-            pass_list.append(
-                NonNegativeLinear(5, width, use_bias=False, key=keys[2 + 2 * idx])
-            )
+        layer_list.append(
+            NonNegativeLinear(width, 1, use_bias=True, key=keys[-1])
+        )
 
-        self.hidden_layers = tuple(hidden_list)
-        self.passthrough_layers = tuple(pass_list)
-
-        # Output layer mapping to scalar strain energy W
-        self.out_layer_z = NonNegativeLinear(width, 1, use_bias=True, key=keys[-2])
-        self.out_layer_x = NonNegativeLinear(5, 1, use_bias=False, key=keys[-1])
+        self.layers = tuple(layer_list)
+        self.activations = tuple([jax.nn.softplus] * n_hidden + [lambda x: x])
 
     @staticmethod
     def compute_invariants(F: jnp.ndarray) -> jnp.ndarray:
@@ -141,14 +131,9 @@ class PANN(eqx.Module):
     def energy(self, F: jnp.ndarray) -> jnp.ndarray:
         """Evaluates scalar hyperelastic potential W^I(F)."""
         x = self.compute_invariants(F)
-
-        # Smooth, convex, non-decreasing softplus activations
-        z = jax.nn.softplus(self.first_layer(x))
-        for wz, wx in zip(self.hidden_layers, self.passthrough_layers):
-            z = jax.nn.softplus(wz(z) + wx(x))
-
-        W = self.out_layer_z(z) + self.out_layer_x(x)
-        return jnp.squeeze(W)
+        for layer, activation in zip(self.layers, self.activations):
+            x = activation(layer(x))
+        return jnp.squeeze(x)
 
     def __call__(self, F: jnp.ndarray) -> jnp.ndarray:
         """Computes first Piola-Kirchhoff stress P = dW^I / dF."""
@@ -157,7 +142,7 @@ class PANN(eqx.Module):
 
 class SobolevPANN(eqx.Module):
     """
-    Wraps PANN to output both scalar strain energy value W and
+    Task 3.2: Wraps PANN to output both scalar strain energy value W and
     PK1 stress gradient P = dW/dF.
     """
 
@@ -174,6 +159,117 @@ class SobolevPANN(eqx.Module):
         """Returns (W_pred, P_pred) in a single value_and_grad pass."""
         value_pred, gradient_pred = jax.value_and_grad(self.pann.energy)(F)
         return value_pred, gradient_pred
+
+
+class CubicPANN(eqx.Module):
+    """
+    Task 5.2: Physics-Augmented Neural Network W^I for cubic anisotropy.
+    Sequential ICNN (without skip connections) mapping cubic invariants
+    I = (I1, I2, J, -J, I7, I11) in R^6 [Eq. (9)-(11)] to scalar energy W^I,
+    and differentiating w.r.t. F to yield PK1 stress P = dW^I / dF.
+    """
+
+    layers: tuple[NonNegativeLinear, ...]
+    activations: tuple[Callable, ...]
+
+    def __init__(self, *, width: int = 16, key: PRNGKeyArray):
+        keys = jax.random.split(key, 4)
+
+        self.layers = (
+            NonNegativeLinear(6, width, use_bias=True, key=keys[0]),
+            NonNegativeLinear(width, width, use_bias=True, key=keys[1]),
+            NonNegativeLinear(width, width, use_bias=True, key=keys[2]),
+            NonNegativeLinear(width, 1, use_bias=True, key=keys[3]),
+        )
+
+        self.activations = (
+            jax.nn.softplus,
+            jax.nn.softplus,
+            jax.nn.softplus,
+            lambda x: x,
+        )
+
+    @staticmethod
+    def compute_invariants(F: jnp.ndarray) -> jnp.ndarray:
+        """Computes cubic invariants I = (I1, I2, J, -J, I7, I11) [Eq. (9)-(11)]."""
+        C = F.T @ F
+        J = jnp.linalg.det(F)
+        I1 = jnp.trace(C)
+
+        C_inv = jnp.linalg.inv(C)
+        cof_C = (J ** 2) * C_inv.T
+        I2 = jnp.trace(cof_C)
+
+        # G_cub = sum_{i=1}^3 e_i \otimes e_i \otimes e_i \otimes e_i
+        # Double contraction C : G_cub : C = C_11^2 + C_22^2 + C_33^2
+        I7 = jnp.sum(jnp.diag(C) ** 2)
+        I11 = jnp.sum(jnp.diag(cof_C) ** 2)
+
+        return jnp.array([I1, I2, J, -J, I7, I11])
+
+    def energy(self, F: jnp.ndarray) -> jnp.ndarray:
+        """Evaluates scalar hyperelastic potential W^I(F)."""
+        x = self.compute_invariants(F)
+        for layer, activation in zip(self.layers, self.activations):
+            x = activation(layer(x))
+        return jnp.squeeze(x)
+
+    def __call__(self, F: jnp.ndarray) -> jnp.ndarray:
+        """Computes first Piola-Kirchhoff stress P = dW^I / dF."""
+        return jax.grad(self.energy)(F)
+
+class DeformationGradientPANN(eqx.Module):
+    """
+    Task 5.3: Deformation-gradient-based polyconvex NN model W^F.
+    Sequential ICNN (without skip connections) mapping
+    (F, cof F, det F) in R^19 [Eq. (12)] to scalar strain energy W^F,
+    and differentiating w.r.t. F to yield PK1 stress P = dW^F / dF.
+
+    Note: The first hidden layer uses unrestricted weights (klax.nn.Linear)
+    because (F, cof F, det F) are the direct convex arguments of P, while all
+    subsequent layers enforce non-negative weights (NonNegativeLinear) to
+    preserve convexity.
+    """
+
+    layers: tuple[Callable, ...]
+    activations: tuple[Callable, ...]
+
+    def __init__(self, *, width: int = 16, key: PRNGKeyArray):
+        keys = jax.random.split(key, 3)
+
+        self.layers = (
+            klax.nn.Linear(19, width, weight_init=he_normal(), key=keys[0]),
+            NonNegativeLinear(width, width, use_bias=True, key=keys[1]),
+            NonNegativeLinear(width, 1, use_bias=True, key=keys[2]),
+        )
+
+        self.activations = (
+            jax.nn.softplus,
+            jax.nn.softplus,
+            lambda x: x,
+        )
+
+    @staticmethod
+    def compute_polyconvex_inputs(F: jnp.ndarray) -> jnp.ndarray:
+        """Assembles input vector x = (F, cof F, det F) in R^19 [Eq. (12)]."""
+        J = jnp.linalg.det(F)
+        cof_F = J * jnp.linalg.inv(F).T
+        return jnp.concatenate([
+            F.ravel(),
+            cof_F.ravel(),
+            jnp.array([J], dtype=F.dtype),
+        ])
+
+    def energy(self, F: jnp.ndarray) -> jnp.ndarray:
+        """Evaluates scalar hyperelastic potential W^F(F)."""
+        x = self.compute_polyconvex_inputs(F)
+        for layer, activation in zip(self.layers, self.activations):
+            x = activation(layer(x))
+        return jnp.squeeze(x)
+
+    def __call__(self, F: jnp.ndarray) -> jnp.ndarray:
+        """Computes first Piola-Kirchhoff stress P = dW^F / dF."""
+        return jax.grad(self.energy)(F)
 
 
 def count_parameters(model: eqx.Module) -> int:
@@ -201,6 +297,10 @@ def build(
             n_hidden=2 if n_hidden is None else n_hidden,
             key=key,
         )
+    elif model_type == "cubic_pann":
+        return CubicPANN(width=width, key=key)
+    elif model_type == "deformation_gradient_pann":
+        return DeformationGradientPANN(width=width, key=key)
     elif model_type == "sobolev_pann":
         return SobolevPANN(
             width=width,
