@@ -175,3 +175,36 @@ def prepare_bcc_datasets(
     test_scaled = scale_hyperelastic_dataset(test_raw, scale_a)
 
     return calib_raw, test_raw, calib_scaled, test_scaled, scale_a
+
+def augment_dataset_so3(dataset_dict: dict, Q_observers: jnp.ndarray) -> dict:
+    """
+    Task 5.4: Extends dataset D = {F, W, P} with artificial observers
+    Q_obj in G_obj subset SO(3) according to Eq. (17):
+        D_tilde = union_{Q_obj in G_obj} {Q_obj F, W, Q_obj P}
+    """
+    n_obs = Q_observers.shape[0]
+    augmented_dict = {}
+
+    for case_name, data in dataset_dict.items():
+        F = data["F"]  # (N, 3, 3)
+        P = data["P"]  # (N, 3, 3)
+        W = data["W"]  # (N,)
+        n_samples = F.shape[0]
+
+        # Rotate F and P on the left for every observer Q_m in G_obj
+        F_aug = jnp.einsum("mij,njk->mnik", Q_observers, F).reshape(
+            n_obs * n_samples, 3, 3
+        )
+        P_aug = jnp.einsum("mij,njk->mnik", Q_observers, P).reshape(
+            n_obs * n_samples, 3, 3
+        )
+        # Scalar strain energy W is invariant under observer rotations
+        W_aug = jnp.tile(W, (n_obs,))
+
+        augmented_dict[case_name] = {
+            "F": F_aug,
+            "P": P_aug,
+            "W": W_aug,
+        }
+
+    return augmented_dict

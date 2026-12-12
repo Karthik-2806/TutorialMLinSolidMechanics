@@ -1100,3 +1100,79 @@ def plot_multi_observer_invariance_summary(
 
     fig.suptitle(title_prefix, fontsize=13, fontweight="bold")
     plt.show()
+
+# ---------------------------------------------------------------------------
+# Task 5.4: Convergence of Approximate Objectivity vs. |G_obj|
+# ---------------------------------------------------------------------------
+def plot_task5_4_objectivity_convergence(
+    sweep_results: dict,
+    title_prefix: str = "Task 5.4: Convergence of Approximate Objectivity on Unseen SO(3) Observers",
+):
+    """
+    Plots energy objectivity error, stress invariance error, and rotated-frame
+    stress MSE against the number of training observers |G_obj| on log-log axes.
+    """
+    obs_counts = sorted(sweep_results.keys())
+    first_eval = sweep_results[obs_counts[0]]["obs_eval"]
+    case_names = list(first_eval.keys())
+    colors = plt.cm.tab10(np.linspace(0, 1, max(len(case_names), 3)))
+
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15.8, 4.8), layout="constrained")
+
+    for idx, case_name in enumerate(case_names):
+        c = colors[idx]
+        ls = "--" if "test" in case_name.lower() else "-"
+
+        max_w_errs = [
+            float(np.max(sweep_results[m]["obs_eval"][case_name]["energy_err"]))
+            for m in obs_counts
+        ]
+        max_p_errs = [
+            float(np.max(sweep_results[m]["obs_eval"][case_name]["stress_err"]))
+            for m in obs_counts
+        ]
+        rot_p_mses = [
+            sweep_results[m]["rot_acc"][case_name]["mse_P_rot"]
+            for m in obs_counts
+        ]
+
+        ax1.loglog(
+            obs_counts, max_w_errs, marker="o", lw=2.1, ls=ls, color=c, label=case_name
+        )
+        ax2.loglog(
+            obs_counts, max_p_errs, marker="s", lw=2.1, ls=ls, color=c, label=case_name
+        )
+        ax3.loglog(
+            obs_counts, rot_p_mses, marker="^", lw=2.1, ls=ls, color=c, label=case_name
+        )
+
+    ax1.set_title(
+        r"Max Energy Error $\max |W^*(\mathbf{Q}\mathbf{F}) - W^*(\mathbf{F})|$",
+        fontsize=11,
+        fontweight="bold",
+    )
+    ax1.set_ylabel("Max Absolute Energy Residual", fontsize=10)
+
+    ax2.set_title(
+        r"Max Stress Invariance $\max \|\mathbf{P}^*(\mathbf{Q}\mathbf{F}) - \mathbf{Q}\mathbf{P}^*(\mathbf{F})\|_F$",
+        fontsize=11,
+        fontweight="bold",
+    )
+    ax2.set_ylabel("Max Frobenius Stress Residual", fontsize=10)
+
+    ax3.set_title(
+        r"Rotated-Frame Stress MSE ($\mathbf{Q}_{\mathrm{test}} \in \mathcal{G}_{\mathrm{test}}$)",
+        fontsize=11,
+        fontweight="bold",
+    )
+    ax3.set_ylabel(r"MSE($\mathbf{P}^*(\mathbf{Q}_{\mathrm{test}}\mathbf{F}),\, \mathbf{Q}_{\mathrm{test}}\mathbf{P}^*_{\mathrm{true}}$)", fontsize=10)
+
+    for ax in (ax1, ax2, ax3):
+        ax.set_xlabel(r"Number of Training Observers $|\mathcal{G}_{\mathrm{obj}}|$", fontsize=10)
+        ax.set_xticks(obs_counts)
+        ax.set_xticklabels([str(m) for m in obs_counts])
+        ax.grid(True, which="both", linestyle="--", alpha=0.45)
+        ax.legend(loc="best", fontsize=9)
+
+    fig.suptitle(title_prefix, fontsize=13, fontweight="bold")
+    plt.show()
