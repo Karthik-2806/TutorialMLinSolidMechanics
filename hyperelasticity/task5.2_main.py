@@ -26,36 +26,75 @@ from verify_physics import (
     plot_predicted_strain_energy_non_negativity,
     plot_reference_state_normalization,
     run_thermodynamic_assessment,
+    plot_growth_condition,
 )
 
 now = datetime.datetime.now
 
 
-def combine_weighted_dataset_dict(
-    dataset_dict: dict, weights_dict: dict | None = None
+class WeightedSobolevMSE(klax.Loss):
+    """Combined weighted MSE on strain energy values W* and stress gradients P*."""
+    alpha_W: float
+    alpha_P: float
+
+    def __init__(self, alpha_W: float = 1.0, alpha_P: float = 1.0):
+        super().__init__()
+        self.alpha_W = alpha_W
+        self.alpha_P = alpha_P
+
+    def __call__(self, model, batch, batch_axis=0):
+        F, W_true, P_true, w_W, w_P = batch
+        f_axis = batch_axis[0] if isinstance(batch_axis, tuple) else batch_axis
+
+        if f_axis is None:
+            W_pred = model.energy(F)
+            P_pred = model(F)
+        else:
+            W_pred = jax.vmap(model.energy, in_axes=f_axis)(F)
+            P_pred = jax.vmap(model, in_axes=f_axis)(F)
+
+        loss_W = jnp.mean(w_W * (W_pred - W_true) ** 2)
+        loss_P = jnp.mean(w_P * (P_pred - P_true) ** 2)
+        return self.alpha_W * loss_W + self.alpha_P * loss_P
+
+def combine_sobolev_dataset_dict(
+    dataset_dict: dict,
+    stress_weights: dict | None = None,
+    energy_weights: dict | None = None,
 ):
-    """Concatenates selected load paths into single (F, P, weights) arrays."""
-    F_list, P_list, weight_list = [], [], []
+    """Concatenates selected load paths into (F, W, P, w_W, w_P) arrays."""
+    F_list, W_list, P_list, wW_list, wP_list = [], [], [], [], []
 
     for case_name, data in dataset_dict.items():
         F_case = data["F"]
+        W_case = data["W"]
         P_case = data["P"]
         n_samples = F_case.shape[0]
 
         F_list.append(F_case)
+        W_list.append(W_case)
         P_list.append(P_case)
 
-        w_val = (
-            weights_dict[case_name]
-            if (weights_dict is not None and case_name in weights_dict)
+        w_w = (
+            energy_weights[case_name]
+            if (energy_weights is not None and case_name in energy_weights)
             else 1.0
         )
-        weight_list.append(jnp.full((n_samples, 1, 1), w_val, dtype=jnp.float32))
+        w_p = (
+            stress_weights[case_name]
+            if (stress_weights is not None and case_name in stress_weights)
+            else 1.0
+        )
+
+        wW_list.append(jnp.full((n_samples,), w_w, dtype=jnp.float32))
+        wP_list.append(jnp.full((n_samples, 1, 1), w_p, dtype=jnp.float32))
 
     return (
         jnp.concatenate(F_list, axis=0),
+        jnp.concatenate(W_list, axis=0),
         jnp.concatenate(P_list, axis=0),
-        jnp.concatenate(weight_list, axis=0),
+        jnp.concatenate(wW_list, axis=0),
+        jnp.concatenate(wP_list, axis=0),
     )
 
 
@@ -129,36 +168,40 @@ def main():
     print(f"TASK 5.2: CUBIC PANN (W^I) — SCALING FACTOR a = {scale_a:.6e} (via data.py)")
     print("=" * 80)
 
-    # 5. Load-Path Norm Weights [Eq. (7)] on Scaled Calibration Paths
-    loss_weights = {}
+    # 4. Load-Path Norm Weights for Stress P* and Energy W* on Scaled Calibration Paths
+    stress_weights = {}
+    energy_weights = {}
     for case_name, data in calib_scaled.items():
-        w_norm = tl.compute_load_path_norm(data["P"])
-        loss_weights[case_name] = 1.0 / max(w_norm, 1e-12)
+        w_p = tl.compute_load_path_norm(data["P"])
+        w_w = float(jnp.sqrt(jnp.mean(data["W"] ** 2)))
+        stress_weights[case_name] = 1.0 / max(w_p, 1e-12)
+        energy_weights[case_name] = 1.0 / max(w_w, 1e-12)
         print(
-            f"  Calib Path '{case_name:10s}': w* = {w_norm:.4e} | "
-            f"Loss Weight (1/w*) = {loss_weights[case_name]:.4e}"
+            f"  Calib Path '{case_name:10s}': "
+            f"1/w*_P = {stress_weights[case_name]:.4e} | "
+            f"1/w*_W = {energy_weights[case_name]:.4e}"
         )
     print("=" * 80)
 
-    F_train, P_train, weights_train = combine_weighted_dataset_dict(
-        calib_scaled, loss_weights
+    F_train, W_train, P_train, wW_train, wP_train = combine_sobolev_dataset_dict(
+        calib_scaled, stress_weights, energy_weights
     )
     print(f"Total Task 5.2 calibration samples (uniaxial + shear): {F_train.shape[0]}\n")
 
-    # 6. Build Cubic PANN Instance [I = (I1, I2, J, -J, I7, I11)]
+    # 5. Build Cubic PANN Instance [I = (I1, I2, J, -J, I7, I11)]
     model = tm.build(model_type="cubic_pann", key=keys[0])
     print(model)
 
-    # 7. Calibrate with klax.fit and WeightedMSE
+    # 6. Calibrate with klax.fit and WeightedSobolevMSE (Values + Gradients)
     t1 = now()
     print("Cubic PANN calibration started at:", t1)
 
     model, history = klax.fit(
         model,
-        (F_train, P_train, weights_train),
+        (F_train, W_train, P_train, wW_train, wP_train),
         batch_size=32,
         steps=50_000,
-        loss_fn=tl.WeightedMSE(),
+        loss_fn=WeightedSobolevMSE(alpha_W=1.0, alpha_P=1.0),
         history=klax.HistoryCallback(log_every=1000),
         key=keys[1],
     )
@@ -167,10 +210,10 @@ def main():
     print("Calibration completed in:", t2 - t1, "(sec)")
 
     history.plot()
-    plt.title("Task 5.2 Cubic PANN Training Loss")
+    plt.title("Task 5.2 Cubic PANN Training Loss (Values + Gradients)")
     plt.show()
 
-    # 8. Finalize & Evaluate on Calibration (uniaxial, shear) and Test (bcc_test3)
+    # 7. Finalize & Evaluate on Calibration (uniaxial, shear) and Test (bcc_test3)
     model_ = klax.finalize(model)
 
     calib_preds = evaluate_cubic_pann(
@@ -180,7 +223,7 @@ def main():
         model_, test_scaled, scale_a, "BCC Test (bcc_test3: mixed shear-tension)"
     )
 
-    # 9. Stress & Strain Energy Comparison Plots
+    # 8. Stress & Strain Energy Comparison Plots
     plot_stress_parity(
         calib_scaled, calib_preds, title_prefix="Task 5.2 Cubic PANN Calibration"
     )
@@ -201,9 +244,10 @@ def main():
     )
     plot_W_comparison(all_scaled, all_preds)
 
-    # 10. Physics Verification Checks
+    # 9. Physics Verification Checks
     W_star_ref = float(model_.energy(jnp.eye(3)))
-    print(f"Reference Strain Energy W*(F = I) = {W_star_ref:.4e} (unnormalized)")
+    print(f"Reference Strain Energy W*(F = I) = {W_star_ref:.4e}")
+    plot_growth_condition(model_)
     check_stress_free_reference(model_)
     plot_reference_state_normalization(model_)
     plot_predicted_strain_energy_non_negativity(model_)

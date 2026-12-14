@@ -37,31 +37,70 @@ WIDTH = 16
 # ===========================================================================
 
 
-def combine_weighted_dataset_dict(
-    dataset_dict: dict, weights_dict: dict | None = None
+class WeightedSobolevMSE(klax.Loss):
+    """Combined weighted MSE on strain energy values W* and stress gradients P*."""
+    alpha_W: float
+    alpha_P: float
+
+    def __init__(self, alpha_W: float = 1.0, alpha_P: float = 1.0):
+        super().__init__()
+        self.alpha_W = alpha_W
+        self.alpha_P = alpha_P
+
+    def __call__(self, model, batch, batch_axis=0):
+        F, W_true, P_true, w_W, w_P = batch
+        f_axis = batch_axis[0] if isinstance(batch_axis, tuple) else batch_axis
+
+        if f_axis is None:
+            W_pred = model.energy(F)
+            P_pred = model(F)
+        else:
+            W_pred = jax.vmap(model.energy, in_axes=f_axis)(F)
+            P_pred = jax.vmap(model, in_axes=f_axis)(F)
+
+        loss_W = jnp.mean(w_W * (W_pred - W_true) ** 2)
+        loss_P = jnp.mean(w_P * (P_pred - P_true) ** 2)
+        return self.alpha_W * loss_W + self.alpha_P * loss_P
+
+
+def combine_sobolev_dataset_dict(
+    dataset_dict: dict,
+    stress_weights: dict | None = None,
+    energy_weights: dict | None = None,
 ):
-    """Concatenates selected load paths into single (F, P, weights) arrays."""
-    F_list, P_list, weight_list = [], [], []
+    """Concatenates selected load paths into (F, W, P, w_W, w_P) arrays."""
+    F_list, W_list, P_list, wW_list, wP_list = [], [], [], [], []
 
     for case_name, data in dataset_dict.items():
         F_case = data["F"]
+        W_case = data["W"]
         P_case = data["P"]
         n_samples = F_case.shape[0]
 
         F_list.append(F_case)
+        W_list.append(W_case)
         P_list.append(P_case)
 
-        w_val = (
-            weights_dict[case_name]
-            if (weights_dict is not None and case_name in weights_dict)
+        w_w = (
+            energy_weights[case_name]
+            if (energy_weights is not None and case_name in energy_weights)
             else 1.0
         )
-        weight_list.append(jnp.full((n_samples, 1, 1), w_val, dtype=jnp.float32))
+        w_p = (
+            stress_weights[case_name]
+            if (stress_weights is not None and case_name in stress_weights)
+            else 1.0
+        )
+
+        wW_list.append(jnp.full((n_samples,), w_w, dtype=jnp.float32))
+        wP_list.append(jnp.full((n_samples, 1, 1), w_p, dtype=jnp.float32))
 
     return (
         jnp.concatenate(F_list, axis=0),
+        jnp.concatenate(W_list, axis=0),
         jnp.concatenate(P_list, axis=0),
-        jnp.concatenate(weight_list, axis=0),
+        jnp.concatenate(wW_list, axis=0),
+        jnp.concatenate(wP_list, axis=0),
     )
 
 
@@ -125,14 +164,19 @@ def main():
     }
     all_scaled = {**calib_scaled, **test_scaled}
 
-    # 3. Load-Path Norm Weights [Eq. (7)]
-    loss_weights = {
+    # 3. Load-Path Norm Weights for Stress P* and Energy W*
+    stress_weights = {
         name: 1.0 / max(tl.compute_load_path_norm(d["P"]), 1e-12)
         for name, d in calib_scaled.items()
     }
-    F_train, P_train, weights_train = combine_weighted_dataset_dict(
-        calib_scaled, loss_weights
+    energy_weights = {
+        name: 1.0 / max(float(jnp.sqrt(jnp.mean(d["W"] ** 2))), 1e-12)
+        for name, d in calib_scaled.items()
+    }
+    F_train, W_train, P_train, wW_train, wP_train = combine_sobolev_dataset_dict(
+        calib_scaled, stress_weights, energy_weights
     )
+    sobolev_loss = WeightedSobolevMSE(alpha_W=1.0, alpha_P=1.0)
 
     # 4. Sample M Uniformly Distributed Random Observers Q_m in SO(3)
     Q_observers = sample_uniform_so3(k_obs, n_observers=N_OBSERVERS)
@@ -156,10 +200,10 @@ def main():
     model_wi = tm.build(model_type="cubic_pann", width=WIDTH, key=k_wi_init)
     model_wi, _ = klax.fit(
         model_wi,
-        (F_train, P_train, weights_train),
+        (F_train, W_train, P_train, wW_train, wP_train),
         batch_size=BATCH_SIZE,
         steps=STEPS_WI_CHECK,
-        loss_fn=tl.WeightedMSE(),
+        loss_fn=sobolev_loss,
         key=k_wi_fit,
     )
     model_wi_ = klax.finalize(model_wi)
@@ -189,10 +233,10 @@ def main():
     print("W^F calibration started at:", t1)
     model_wf, history_wf = klax.fit(
         model_wf,
-        (F_train, P_train, weights_train),
+        (F_train, W_train, P_train, wW_train, wP_train),
         batch_size=BATCH_SIZE,
         steps=STEPS_WF,
-        loss_fn=tl.WeightedMSE(),
+        loss_fn=sobolev_loss,
         history=klax.HistoryCallback(log_every=1000),
         key=k_wf_fit,
     )

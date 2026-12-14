@@ -21,8 +21,6 @@ class NaiveFFNN(eqx.Module):
     activations: tuple[Callable, ...]
 
     def __init__(self, *, width: int = 16, n_hidden: int = 3, key: PRNGKeyArray):
-        if n_hidden < 1:
-            raise ValueError("n_hidden must be >= 1")
 
         keys = jax.random.split(key, n_hidden + 1)
         layer_list = [
@@ -92,7 +90,7 @@ class PANN(eqx.Module):
     layers: tuple[NonNegativeLinear, ...]
     activations: tuple[Callable, ...]
 
-    def __init__(self, *, width: int = 16, n_hidden: int = 2, key: PRNGKeyArray):
+    def __init__(self, *, width: int = 16, n_hidden: int = 3, key: PRNGKeyArray):
         if n_hidden < 1:
             raise ValueError("n_hidden must be >= 1")
 
@@ -148,7 +146,7 @@ class SobolevPANN(eqx.Module):
 
     pann: PANN
 
-    def __init__(self, *, width: int = 16, n_hidden: int = 2, key: PRNGKeyArray):
+    def __init__(self, *, width: int = 16, n_hidden: int = 3, key: PRNGKeyArray):
         self.pann = PANN(width=width, n_hidden=n_hidden, key=key)
 
     def energy(self, F: jnp.ndarray) -> jnp.ndarray:

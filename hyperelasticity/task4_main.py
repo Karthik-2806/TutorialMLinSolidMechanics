@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import jax.random as jrandom
 import klax
 import losses as tl
+from matplotlib import pyplot as plt
 import models as tm
 import numpy as np
 from plot_recipes import (
@@ -35,15 +36,17 @@ CONCENTRIC_DIR = (
 #   "dataset_sweep"  -> Sweep N_CALIB_LIST across N_REPEATS (saves per-model .npz)
 #   "arch_ablation"  -> Sweep (n_hidden, width) architectures (saves per-model .npz)
 #   "plot_only"      -> Load existing .npz files and plot combined results immediately
-MODE = "single_inspect"
+MODE = "arch_ablation"
 
 # Choose which model(s) to run in the active mode: ["pann"], ["naive_ffnn"], or ["pann", "naive_ffnn"]
-MODELS_TO_RUN = ["pann", "naive_ffnn"]
+MODELS_TO_RUN = ["pann","naive_ffnn"]
 
 # --- Settings for MODE = "single_inspect" ---
 INSPECT_N_CALIB = 4          # Try 2 or 4 first, then 64 to observe the contrast
 INSPECT_STEPS = 15_000
 INSPECT_TEST_CASES = 2       # Number of unseen test paths to plot in detail
+DETAIL_N_CALIB = 80           # Calibration size at which Runs 1..5 are overlaid
+DETAIL_TEST_CASES = 1        # Number of fixed test paths picked once for 3x3 plots
 
 # --- Settings for MODE = "dataset_sweep" ---
 N_CALIB_LIST = [1, 2, 4, 8, 16, 32, 64, 80]
@@ -91,15 +94,26 @@ def combine_weighted_dataset_dict(
 
 
 def evaluate_stress_metrics(model_, dataset_dict: dict) -> tuple[float, float]:
-    """Returns (mean_mse, relative_frobenius_error) across all paths in dataset_dict."""
-    F_all = jnp.concatenate([d["F"] for d in dataset_dict.values()], axis=0)
-    P_true_all = jnp.concatenate([d["P"] for d in dataset_dict.values()], axis=0)
+    """Returns (mean_mse, relative_frobenius_error) evaluated path-by-path."""
+    if not dataset_dict:
+        return 0.0, 0.0
 
-    P_pred_all = jax.vmap(model_)(F_all)
-    diff = P_pred_all - P_true_all
+    batched_model = jax.vmap(model_)
+    sq_err_sum = 0.0
+    true_sq_sum = 0.0
+    total_elements = 0
 
-    mse = float(jnp.mean(diff ** 2))
-    rel_err = float(jnp.linalg.norm(diff)) / max(float(jnp.linalg.norm(P_true_all)), 1e-12)
+    for data in dataset_dict.values():
+        P_true = data["P"]
+        P_pred = batched_model(data["F"])
+        diff = P_pred - P_true
+
+        sq_err_sum += float(jnp.sum(diff ** 2))
+        true_sq_sum += float(jnp.sum(P_true ** 2))
+        total_elements += P_true.size
+
+    mse = sq_err_sum / max(total_elements, 1)
+    rel_err = float(np.sqrt(sq_err_sum)) / max(float(np.sqrt(true_sq_sum)), 1e-12)
     return mse, rel_err
 
 
@@ -130,6 +144,7 @@ def calibrate_model(
         batch_size=eff_batch,
         steps=steps,
         loss_fn=tl.WeightedMSE(),
+        history=klax.HistoryCallback(log_every=steps + 1),
         key=fit_key,
     )
     return klax.finalize(model)
@@ -202,6 +217,73 @@ def run_single_inspection(
 # ---------------------------------------------------------------------------
 # MODE 2: Sample-Complexity Sweep (Resumable per model)
 # ---------------------------------------------------------------------------
+def plot_multi_run_componentwise_stress(
+    test_dict: dict,
+    run_preds_list: list[dict],
+    title_prefix: str = "Task 4 Multi-Run Stress Components",
+):
+    """
+    Plots all 9 PK1 stress components (P_11 to P_33) for each fixed test path,
+    overlaying Ground Truth against Run 1 .. Run N in a single 3x3 figure.
+    """
+    run_colors = plt.cm.tab10.colors[: len(run_preds_list)]
+
+    for case_name, data in test_dict.items():
+        P_true = np.array(data["P"])  # (N_steps, 3, 3)
+        steps = np.arange(P_true.shape[0])
+
+        fig, axes = plt.subplots(
+            3, 3, figsize=(14.5, 10.2), sharex=True, layout="constrained"
+        )
+
+        for i in range(3):
+            for j in range(3):
+                ax = axes[i, j]
+                ax.plot(
+                    steps,
+                    P_true[:, i, j],
+                    color="black",
+                    linewidth=2.3,
+                    label="True",
+                    zorder=10,
+                )
+
+                for r_idx, run_preds in enumerate(run_preds_list):
+                    P_run = np.array(run_preds[case_name]["P_pred"])
+                    ax.plot(
+                        steps,
+                        P_run[:, i, j],
+                        color=run_colors[r_idx],
+                        linestyle="--",
+                        linewidth=1.6,
+                        alpha=0.9,
+                        label=f"Run {r_idx + 1}",
+                    )
+
+                ax.set_title(rf"$P_{{{i + 1}{j + 1}}}$", fontsize=11, fontweight="bold")
+                ax.grid(True, linestyle="--", alpha=0.4)
+                if j == 0:
+                    ax.set_ylabel("PK1 Stress [MPa]", fontsize=9.5)
+                if i == 2:
+                    ax.set_xlabel("Load Step", fontsize=9.5)
+
+        handles, labels = axes[0, 0].get_legend_handles_labels()
+        fig.suptitle(
+            f"{title_prefix} — Test Case: '{case_name}'",
+            fontsize=13,
+            fontweight="bold",
+        )
+        fig.legend(
+            handles,
+            labels,
+            loc="outside lower center",
+            ncol=len(run_preds_list) + 1,
+            fontsize=10,
+            frameon=True,
+        )
+        plt.show()
+
+
 def run_dataset_sweep(
     concentric_data: dict,
     loss_weights: dict,
@@ -212,12 +294,21 @@ def run_dataset_sweep(
     print(f"MODE = 'dataset_sweep' | Models = {MODELS_TO_RUN} | Repeats = {N_REPEATS}")
     print("#" * 85)
 
+    # Pick 2 random test paths ONCE so all 5 runs are plotted on the exact same trajectories
+    rng_plot = np.random.default_rng(seed=42)
+    plot_test_names = list(
+        rng_plot.choice(all_path_names, size=DETAIL_TEST_CASES, replace=False)
+    )
+    plot_test_dict = {k: concentric_data[k] for k in plot_test_names}
+    print(f"Fixed test paths selected for multi-run 3x3 plots: {plot_test_names}")
+
     n_sizes = len(N_CALIB_LIST)
 
     for m_idx, model_type in enumerate(MODELS_TO_RUN):
         test_mse_mat = np.zeros((n_sizes, N_REPEATS))
         test_rel_mat = np.zeros((n_sizes, N_REPEATS))
         train_mse_mat = np.zeros((n_sizes, N_REPEATS))
+        detail_run_preds = []  # Stores Run 1..N_REPEATS predictions at DETAIL_N_CALIB
 
         # Use deterministic model-specific PRNG stream so separate runs are identical
         master_key = jrandom.PRNGKey(2026 if model_type == "naive_ffnn" else 7070)
@@ -256,11 +347,26 @@ def run_dataset_sweep(
                 test_mse_mat[s_idx, rep] = te_mse
                 test_rel_mat[s_idx, rep] = te_rel
 
+                # Record predictions on the 2 fixed test paths at DETAIL_N_CALIB
+                if n_calib == DETAIL_N_CALIB:
+                    detail_run_preds.append({
+                        k: {"P_pred": jax.vmap(model_)(d["F"])}
+                        for k, d in plot_test_dict.items()
+                    })
+
                 print(
                     f"  [Rep {rep + 1} | N_calib={n_calib:2d} | {model_type:<10s}] "
                     f"Train MSE={tr_mse:.3e} | Test MSE={te_mse:.3e} | "
                     f"Test RelErr={te_rel * 100:6.2f}% ({dt:.1f}s)"
                 )
+
+        # Plot P_11 .. P_33 comparing True vs Run 1, Run 2, Run 3, Run 4, Run 5
+        if detail_run_preds:
+            plot_multi_run_componentwise_stress(
+                plot_test_dict,
+                detail_run_preds,
+                title_prefix=f"Task 4 {model_type.upper()} (N_calib={DETAIL_N_CALIB}): Runs 1–{N_REPEATS}",
+            )
 
         save_file = os.path.join(base_dir, f"task4_sweep_{model_type}.npz")
         np.savez(

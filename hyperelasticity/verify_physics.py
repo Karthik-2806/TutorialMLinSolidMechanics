@@ -130,11 +130,30 @@ def check_stress_free_reference(model_fn, atol: float = 1e-4):
 
     return P_ref, frobenius_norm
 
-def plot_reference_state_normalization(model_fn):
+def _resolve_model_label(model_fn, model_label: str | None = None) -> str:
+  """Returns explicit `model_label` if provided, otherwise infers from `model_fn`."""
+  if model_label is not None:
+    return model_label
+  cls_name = type(model_fn).__name__
+  label_map = {
+      "NaiveFFNN": "Naïve FFNN",
+      "PANN": "PANN",
+      "SobolevPANN": "Sobolev PANN",
+      "CubicPANN": "Cubic PANN",
+      "DeformationGradientPANN": r"$W^{\mathbf{F}}$ PANN",
+  }
+  return label_map.get(cls_name, "Naïve FFNN")
+
+
+def plot_reference_state_normalization(
+    model_fn, model_label: str | None = None
+):
   """Reproduces the paper's schematic (h):
 
   Plots P_11 vs F_11 across compression (F < 1) and tension (F > 1).
   """
+  lbl = _resolve_model_label(model_fn, model_label)
+
   # Range of stretch spanning compression (0.75) to tension (1.35)
   lambdas = np.linspace(0.75, 1.35, 150)
 
@@ -160,7 +179,7 @@ def plot_reference_state_normalization(model_fn):
       color="#a00000",
       linestyle="--",
       linewidth=2.2,
-      label=rf"Naïve FFNN: $P_{{11}}(\mathbf{{I}}) = {P11_residual:.2e}$",
+      label=rf"{lbl}: $P_{{11}}(\mathbf{{I}}) = {P11_residual:.2e}$",
   )
 
   # Coordinate axes passing through (1, 0)
@@ -197,16 +216,15 @@ def plot_reference_state_normalization(model_fn):
   plt.show()
 
 
-def plot_predicted_strain_energy_non_negativity(model_fn):
+def plot_predicted_strain_energy_non_negativity(
+    model_fn, model_label: str | None = None
+):
   """Evaluates and plots the predicted strain energy psi(F) along a 1D
 
   uniaxial stretch path spanning compression (F11 < 1) to tension (F11 > 1).
-
-  Numerically integrates P_pred : dF from the reference state F = I (lambda = 1)
-  to demonstrate:
-    1. The curve dips below zero (psi < 0 under compression).
-    2. The minimum does not lie at the reference state F = I.
   """
+  lbl = _resolve_model_label(model_fn, model_label)
+
   # 1. Define stretch range across compression (0.75) and tension (1.35)
   n_points = 200
   lambdas = np.linspace(0.75, 1.35, n_points)
@@ -223,18 +241,12 @@ def plot_predicted_strain_energy_non_negativity(model_fn):
   idx_ref = int(np.argmin(np.abs(lambdas - 1.0)))
 
   # 4. Integrate work: psi(lam) = \int_{1}^{lam} P : dF
-  # Compute incremental work between adjacent steps: dW = P_mid : dF
   dF = np.diff(F_path, axis=0)  # (N-1, 3, 3)
   P_mid = 0.5 * (P_pred[:-1] + P_pred[1:])
   dW_steps = np.sum(P_mid * dF, axis=(1, 2))  # (N-1,)
 
   psi_pred = np.zeros(n_points)
-
-  # Forward integration for tension (lambda >= 1)
   psi_pred[idx_ref + 1 :] = np.cumsum(dW_steps[idx_ref:])
-
-  # Backward integration for compression (lambda < 1)
-  # psi(lam) = - \int_{lam}^{1} P : dF
   psi_pred[:idx_ref] = -np.cumsum(dW_steps[:idx_ref][::-1])[::-1]
 
   min_psi = float(np.min(psi_pred))
@@ -267,7 +279,7 @@ def plot_predicted_strain_energy_non_negativity(model_fn):
       color="#a00000",
       linestyle="--",
       linewidth=2.2,
-      label=r"Naïve FFNN: $\psi_{\mathrm{pred}}(\mathbf{F})$",
+      label=rf"{lbl}: $\psi_{{\mathrm{{pred}}}}(\mathbf{{F}})$",
   )
 
   # Zero reference lines
@@ -441,13 +453,14 @@ def analytical_strain_energy(F: jnp.ndarray) -> jnp.ndarray:
   return 8.0 * I1 + 10.0 * (J**2) - 56.0 * jnp.log(J) + 0.2 * (I4**2 + I5**2) - 44.0
 
 
-def plot_growth_condition(model_fn):
+def plot_growth_condition(model_fn, model_label: str | None = None):
   """Evaluates and compares the asymptotic growth condition psi(F) as J -> 0+ and J -> infty
 
   along a pure volumetric deformation path F = J^(1/3) * I.
   """
+  lbl = _resolve_model_label(model_fn, model_label)
+
   # 1. Define J-span approaching 0+ (compression) and expanding up to 2.5
-  # Avoid J=0 exactly to allow analytical log(J) evaluation
   n_points = 300
   J_vals = np.linspace(0.12, 2.5, n_points)
 
@@ -473,9 +486,7 @@ def plot_growth_condition(model_fn):
   dW_steps = np.sum(P_mid * dF, axis=(1, 2))  # (N-1,)
 
   psi_pred = np.zeros(n_points)
-  # Forward integration for expansion (J >= 1)
   psi_pred[idx_ref + 1 :] = np.cumsum(dW_steps[idx_ref:])
-  # Backward integration for compression (J < 1)
   psi_pred[:idx_ref] = -np.cumsum(dW_steps[:idx_ref][::-1])[::-1]
 
   # 4. Console diagnostics
@@ -513,14 +524,14 @@ def plot_growth_condition(model_fn):
       label=r"Physical: $\psi \to \infty$ as $J \to 0^+ \vee J \to \infty$",
   )
 
-  # Naive FFNN curve (Dashed Crimson)
+  # Model predicted curve (Dashed Crimson)
   ax.plot(
       J_vals,
       psi_pred,
       color="#b82601",
       linestyle="--",
       linewidth=2.2,
-      label=r"Naïve FFNN: $\psi_{\mathrm{pred}}(J)$ (Saturating/Bounded)",
+      label=rf"{lbl}: $\psi_{{\mathrm{{pred}}}}(J)$ (Saturating/Bounded)",
   )
 
   # Coordinate axes and reference state J = 1
@@ -553,7 +564,6 @@ def plot_growth_condition(model_fn):
       color="#0b3c5d",
   )
 
-  # Limit vertical view so the finite saturation of the NN is clearly visible
   ax.set_ylim(-10.0, min(120.0, float(np.max(psi_true) * 0.75)))
   ax.set_xlim(0.0, 2.6)
 
@@ -572,132 +582,6 @@ def plot_growth_condition(model_fn):
 
   plt.show()
 
-
-# Structural Tensor Definition from Eq. (5)
-G_ti = np.diag([4.0, 0.5, 0.5]).astype(np.float64)
-sqrt_G = np.diag(np.sqrt([4.0, 0.5, 0.5])).astype(np.float64)
-
-
-def polyconvex_auxiliary_P(A: np.ndarray, B: np.ndarray, c: float) -> float:
-  """Evaluates the analytical polyconvex auxiliary energy:
-
-  P(A, B, c) = 8||A||^2 + (10c^2 - 56 ln(c)) + 0.2||A G^(1/2)||^4 + 0.2||B G^(1/2)||^4 - 44
-  """
-  term1 = 8.0 * np.sum(A**2)
-  term2 = 10.0 * (c**2) - 56.0 * np.log(np.maximum(c, 1e-12))
-  term3 = 0.2 * (np.linalg.norm(A @ sqrt_G) ** 4)
-  term4 = 0.2 * (np.linalg.norm(B @ sqrt_G) ** 4)
-  return float(term1 + term2 + term3 + term4 - 44.0)
-
-
-def plot_polyconvex_parity(
-    dataset_dict: dict,
-    model_fn,
-    title_prefix: str = "Polyconvex Potential Parity",
-):
-  """Plots Polyconvex Potential P(F, cof F, det F) on the x-axis vs.
-
-  Predicted Strain Energy psi_pred on the y-axis for each load path.
-  """
-  batched_model = jax.vmap(model_fn)
-
-  fig, ax = plt.subplots(figsize=(7.2, 5.8), layout="constrained")
-  colors = plt.cm.tab10(np.linspace(0, 1, max(len(dataset_dict), 3)))
-
-  all_x, all_y = [], []
-
-  for idx, (case_name, data) in enumerate(dataset_dict.items()):
-    F = np.array(data["F"], dtype=np.float64)  # (N, 3, 3)
-    n_samples = F.shape[0]
-
-    # 1. Compute Polyconvex Potential P(A, B, c) for the X-axis
-    P_aux_exact = np.zeros(n_samples)
-    for k in range(n_samples):
-      F_k = F[k]
-      c_k = float(np.linalg.det(F_k))
-      B_k = c_k * np.linalg.inv(F_k).T  # cof(F) = det(F) * F^(-T)
-      P_aux_exact[k] = polyconvex_auxiliary_P(F_k, B_k, c_k)
-
-    # 2. Predict Stress using trained model
-    P_pred = np.array(batched_model(jnp.array(F)))  # (N, 3, 3)
-
-    # 3. Predict Strain Energy by integrating P_pred : dF for the Y-axis
-    dF = np.diff(F, axis=0)  # (N-1, 3, 3)
-    P_mid = 0.5 * (P_pred[:-1] + P_pred[1:])
-    dW_steps = np.sum(P_mid * dF, axis=(1, 2))  # (N-1,)
-
-    psi_pred = np.zeros(n_samples)
-    psi_pred[0] = P_aux_exact[0]
-    psi_pred[1:] = P_aux_exact[0] + np.cumsum(dW_steps)
-
-    all_x.extend(P_aux_exact)
-    all_y.extend(psi_pred)
-
-    # Line style: solid for calibration, dashed for test
-    is_test = "test" in case_name.lower()
-    ls = "--" if is_test else "-"
-
-    # Plot curve and discrete markers
-    ax.plot(
-        P_aux_exact,
-        psi_pred,
-        color=colors[idx],
-        linestyle=ls,
-        linewidth=2.0,
-        label=f"{case_name}",
-    )
-    ax.scatter(
-        P_aux_exact,
-        psi_pred,
-        color=colors[idx],
-        s=18,
-        alpha=0.6,
-    )
-
-    # Console diagnostics
-    mae = np.mean(np.abs(psi_pred - P_aux_exact))
-    max_err = np.max(np.abs(psi_pred - P_aux_exact))
-    print(f"[{title_prefix}] Case '{case_name}':")
-    print(f"  Mean Absolute Error |psi_pred - P_exact| : {mae:.4e} MJ/m^3")
-    print(f"  Max Absolute Error  |psi_pred - P_exact| : {max_err:.4e} MJ/m^3")
-    print("-" * 75)
-
-  # Determine plot bounds and reference line y = x
-  min_val = min(min(all_x), min(all_y))
-  max_val = max(max(all_x), max(all_y))
-  margin = 0.05 * (max_val - min_val) if max_val != min_val else 1.0
-  lims = [min_val - margin, max_val + margin]
-
-  ax.plot(
-      lims,
-      lims,
-      color="black",
-      linestyle=":",
-      linewidth=1.5,
-      label="Exact Match ($y = x$)",
-      zorder=1,
-  )
-
-  ax.set_xlim(lims)
-  ax.set_ylim(lims)
-  ax.set_title(
-      f"{title_prefix}\n"
-      r"Polyconvex Potential $\mathcal{P}(\mathbf{F}, \mathrm{cof}\,\mathbf{F}, \det\mathbf{F})$ vs. Predicted $\psi_{\mathrm{pred}}$",
-      fontsize=11,
-      fontweight="bold",
-  )
-  ax.set_xlabel(
-      r"Polyconvex Potential $\mathcal{P}(\mathbf{F}, \mathrm{cof}\,\mathbf{F}, \det\mathbf{F})$ [$\mathrm{MJ/m^3}$]",
-      fontsize=11,
-  )
-  ax.set_ylabel(
-      r"Predicted Strain Energy $\psi_{\mathrm{pred}} = \int \mathbf{P}_{\mathrm{pred}} : d\mathbf{F}$ [$\mathrm{MJ/m^3}$]",
-      fontsize=11,
-  )
-  ax.grid(True, linestyle="--", alpha=0.45)
-  ax.legend(loc="upper left", fontsize=9)
-
-  plt.show()
 
 def rotation_matrix_z(theta: float) -> np.ndarray:
   """Returns a 3x3 rotation matrix Q in SO(3) around the Z-axis."""

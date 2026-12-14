@@ -19,7 +19,6 @@ from verify_physics import (
     plot_angular_momentum_parity,
     plot_growth_condition,
     plot_objectivity_energy_all_cases,
-    plot_polyconvex_parity,
     plot_predicted_strain_energy_non_negativity,
     plot_reference_state_normalization,
     run_thermodynamic_assessment,
@@ -181,16 +180,16 @@ def main():
     # 9. Stress Comparison Plots (Parity & Component-wise)
     # -----------------------------------------------------------------------
     plot_stress_parity(
-        calib_data, calib_preds, title_prefix="Task 3.1 PANN Calibration"
+        calib_data, calib_preds, title_prefix="PANN Calibration"
     )
     plot_componentwise_stress(
-        calib_data, calib_preds, title_prefix="Task 3.1 PANN Calibration"
+        calib_data, calib_preds, title_prefix="PANN Calibration"
     )
     plot_stress_parity(
-        test_data, test_preds, title_prefix="Task 3.1 PANN Test (Extrapolation)"
+        test_data, test_preds, title_prefix="PANN Test (Extrapolation)"
     )
     plot_componentwise_stress(
-        test_data, test_preds, title_prefix="Task 3.1 PANN Test (Extrapolation)"
+        test_data, test_preds, title_prefix="PANN Test (Extrapolation)"
     )
 
     # -----------------------------------------------------------------------
@@ -199,7 +198,7 @@ def main():
     # Objectivity: W(Q F) == W(F) (now fulfilled to machine precision)
     plot_objectivity_energy_all_cases(
         model_, calib_data, test_data, theta=np.pi / 4.0,
-        title_prefix="Task 3.1 PANN Objectivity Verification"
+        title_prefix="PANN Objectivity Verification"
     )
 
     # Thermodynamic consistency: closed-cycle work == 0 (now fulfilled)
@@ -207,25 +206,18 @@ def main():
 
     # Angular momentum balance: P F^T == F P^T (now fulfilled)
     plot_angular_momentum_parity(
-        calib_data, calib_preds, title_prefix="Task 3.1 PANN AngMom (Calib)"
+        calib_data, calib_preds, title_prefix="PANN AngMom (Calib)"
     )
     plot_angular_momentum_parity(
-        test_data, test_preds, title_prefix="Task 3.1 PANN AngMom (Test)"
-    )
-
-    # Polyconvexity parity
-    plot_polyconvex_parity(
-        calib_data, model_, title_prefix="Task 3.1 PANN Polyconvex (Calib)"
-    )
-    plot_polyconvex_parity(
-        test_data, model_, title_prefix="Task 3.1 PANN Polyconvex (Test)"
+        test_data, test_preds, title_prefix="PANN AngMom (Test)"
     )
 
     # Conditions NOT yet enforced by W^I alone (motivates normalization & growth terms):
+    # Conditions NOT yet enforced by W^I alone (motivates normalization & growth terms):
     check_stress_free_reference(model_)
-    plot_reference_state_normalization(model_)
-    plot_predicted_strain_energy_non_negativity(model_)
-    plot_growth_condition(model_)
+    plot_reference_state_normalization(model_, model_label="PANN")
+    plot_predicted_strain_energy_non_negativity(model_, model_label="PANN")
+    plot_growth_condition(model_, model_label="PANN")
 
 
 if __name__ == "__main__":

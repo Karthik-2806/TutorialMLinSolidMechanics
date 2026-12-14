@@ -22,7 +22,6 @@ from verify_physics import (
     plot_reference_state_normalization,
     plot_predicted_strain_energy_non_negativity,
     plot_growth_condition,
-    plot_polyconvex_parity,
     plot_objectivity_energy_all_cases,
 )
 
@@ -159,13 +158,6 @@ def main():
 
     # Evaluate growth condition on the calibrated model
     plot_growth_condition(model_)
-
-    # Parity plot on Calibration Cases (biaxial, pure_shear, uniaxial)
-    plot_polyconvex_parity(calib_data, model_, title_prefix="Polyconvex Parity (Calibration)")
-
-    # Parity plot on Test / Extrapolation Cases (biax_test, mixed_test)
-    plot_polyconvex_parity(test_data, model_, title_prefix="Polyconvex Parity (Test / Extrapolation)")
-
 
     # Inside main() after model_ = klax.finalize(model):
     plot_objectivity_energy_all_cases(model_, calib_data, test_data, theta=np.pi / 4.0)
